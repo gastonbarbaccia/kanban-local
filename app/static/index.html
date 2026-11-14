@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kanban - Banco Macro</title>
+  <link rel="icon" href="/static/macro.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar glass">
+    <div class="brand">
+      <img src="/static/favicon.svg" alt="" width="22" height="22">
+      <span>Kanban</span>
+    </div>
+    <nav class="week-nav" aria-label="Semana">
+      <button id="prevWeek" class="icon-btn" title="Semana anterior" aria-label="Semana anterior">◀</button>
+      <div class="week-label">
+        <strong id="weekTitle">Semana</strong>
+        <span id="weekRange"></span>
+      </div>
+      <button id="nextWeek" class="icon-btn" title="Semana siguiente" aria-label="Semana siguiente">▶</button>
+      <button id="todayWeek" class="btn btn-ghost">Hoy</button>
+    </nav>
+    <div class="user" id="userEmail"></div>
+  </header>
+
+  <section class="toolbar">
+    <button id="newTask" class="btn btn-primary">+ Nueva tarea</button>
+    <label class="check">
+      <input type="checkbox" id="onlyMine"> Solo mis tareas
+    </label>
+    <span class="spacer"></span>
+    <button id="movePending" class="btn btn-ghost" title="Mueve las tareas no terminadas a la semana siguiente">
+      Pasar pendientes a la semana siguiente →
+    </button>
+  </section>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="board" id="board" aria-label="Tablero"></main>
+
+  <dialog id="taskDialog">
+    <form id="taskForm" method="dialog" novalidate>
+      <h3 id="dialogTitle">Nueva tarea</h3>
+      <label>Título
+        <input name="titulo" required maxlength="200" autocomplete="off">
+      </label>
+      <label>Descripción
+        <textarea name="descripcion" rows="5" maxlength="5000"></textarea>
+      </label>
+      <div class="row">
+        <label>Responsable
+          <input name="responsable" type="email" list="peopleList" maxlength="254" placeholder="nombre@dominio" autocomplete="off">
+          <datalist id="peopleList"></datalist>
+        </label>
+        <label>Prioridad
+          <select name="prioridad">
+            <option value="alta">Alta</option>
+            <option value="media" selected>Media</option>
+            <option value="baja">Baja</option>
+          </select>
+        </label>
+        <label>Estado
+          <select name="estado"></select>
+        </label>
+      </div>
+      <p class="hint">No cargues credenciales, datos de clientes ni información clasificada como restringida.</p>
+      <p class="meta" id="taskMeta"></p>
+
+      <section class="comments" id="commentsSection" hidden>
+        <h4>Comentarios <span class="count-dark" id="commentsCount">0</span></h4>
+        <div class="comment-new">
+          <span class="avatar" id="myAvatar">?</span>
+          <div class="comment-box">
+            <textarea id="commentText" rows="2" maxlength="3000" placeholder="Agregar un comentario…  (Ctrl+Enter para enviar)"></textarea>
+            <div class="comment-box-actions">
+              <span class="hint-small" id="commentChars"></span>
+              <button type="button" id="sendComment" class="btn btn-primary btn-sm" disabled>Comentar</button>
+            </div>
+          </div>
+        </div>
+        <ol class="comment-list" id="commentList" aria-live="polite"></ol>
+      </section>
+      <p class="meta" id="commentsDisabled" hidden>Guardá la tarea para poder agregar comentarios.</p>
+
+      <p class="error" id="formError" hidden></p>
+      <div class="actions">
+        <button type="button" id="deleteTask" class="btn btn-danger" hidden>Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancelTask" class="btn btn-ghost">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="columnDialog" class="dialog-sm">
+    <form id="columnForm" method="dialog" novalidate>
+      <h3 id="columnDialogTitle">Nueva columna</h3>
+      <label>Nombre
+        <input name="nombre" required maxlength="40" autocomplete="off" placeholder="Ej: Bloqueado, Revisión, Esperando a terceros">
+      </label>
+      <fieldset class="colors">
+        <legend>Color</legend>
+        <div class="swatches" id="swatches"></div>
+      </fieldset>
+      <label class="check-row">
+        <input type="checkbox" name="final">
+        <span>Columna de finalizadas <small>(sus tareas no se pasan a la semana siguiente y se ven tachadas)</small></span>
+      </label>
+      <div class="move-row">
+        <button type="button" id="moveLeft" class="btn btn-ghost btn-sm">← Mover a la izquierda</button>
+        <button type="button" id="moveRight" class="btn btn-ghost btn-sm">Mover a la derecha →</button>
+      </div>
+      <p class="error" id="columnError" hidden></p>
+      <div class="actions">
+        <button type="button" id="deleteColumn" class="btn btn-danger" hidden>Eliminar columna</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancelColumn" class="btn btn-ghost">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
