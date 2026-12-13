@@ -1,7 +1,7 @@
-"""Kanban semanal - API + frontend estático.
+"""Kanban semanal - API + frontend estático (ejecución local con SQLite).
 
-Corre en Cloud Run detrás de Identity-Aware Proxy (IAP).
-La identidad del usuario se toma del JWT firmado por IAP (x-goog-iap-jwt-assertion).
+El primer inicio de sesión registra el usuario y la contraseña en SQLite (ver app/auth.py).
+La sesión autenticada vive en una cookie firmada.
 """
 from __future__ import annotations
 
@@ -12,36 +12,32 @@ import re
 import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
+from urllib.parse import quote, unquote
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .auth import Auth, AuthSettings, install_auth_handlers
+from .directory import Directory
 from .storage import build_storage, now_iso
 
 # ---------------------------------------------------------------------------
 # Configuración
 # ---------------------------------------------------------------------------
-ON_CLOUD_RUN = bool(os.getenv("K_SERVICE"))
-ALLOWED_DOMAIN = os.getenv("ALLOWED_DOMAIN", "").strip().lower()
-IAP_AUDIENCE = os.getenv("IAP_AUDIENCE", "").strip()
-DEV_USER = os.getenv("DEV_USER", "").strip().lower()
+AUTH_SETTINGS = AuthSettings.from_env()
+AUTH_SETTINGS.validate()
+ALLOWED_DOMAIN = AUTH_SETTINGS.allowed_domain
 CSRF_HEADER_VALUE = "kanban-semanal"
-IAP_ISSUER = "https://cloud.google.com/iap"
-IAP_CERTS_URL = "https://www.gstatic.com/iap/verify/public_key"
+MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "25"))
+MAX_UPLOAD_BYTES = int(MAX_UPLOAD_MB * 1024 * 1024)
 
-if ON_CLOUD_RUN:
-    # Fallar al arrancar si falta configuración de seguridad.
-    if not IAP_AUDIENCE:
-        raise RuntimeError("Falta IAP_AUDIENCE: es obligatorio en Cloud Run")
-    if not ALLOWED_DOMAIN:
-        raise RuntimeError("Falta ALLOWED_DOMAIN: es obligatorio en Cloud Run")
-    if DEV_USER:
-        raise RuntimeError("DEV_USER no está permitido en Cloud Run")
+SAFE_INLINE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 
 WEEK_PATTERN = r"^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$"
 EMAIL_RE = re.compile(r"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$")
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 ID_RE = re.compile(r"^[A-Za-z0-9]{1,40}$")
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -54,7 +50,7 @@ app = FastAPI(title="Kanban semanal", docs_url=None, redoc_url=None, openapi_url
 
 
 # ---------------------------------------------------------------------------
-# Logging estructurado (Cloud Logging interpreta JSON en stdout)
+# Logging estructurado
 # ---------------------------------------------------------------------------
 def log(severity: str, message: str, **fields: Any) -> None:
     print(json.dumps({"severity": severity, "message": message, **fields}, ensure_ascii=False), file=sys.stdout, flush=True)
@@ -65,44 +61,20 @@ def audit(user: str, action: str, task_id: Optional[str] = None, **details: Any)
 
 
 # ---------------------------------------------------------------------------
-# Identidad
+# Identidad local
 # ---------------------------------------------------------------------------
-_google_request = None
+auth = Auth(AUTH_SETTINGS, storage, log)
+current_user = auth.current_user
+directory = Directory(AUTH_SETTINGS, log)
 
 
-def _verify_iap_jwt(token: str) -> str:
-    global _google_request
-    from google.auth.transport import requests as google_requests
-    from google.oauth2 import id_token
-
-    if _google_request is None:
-        _google_request = google_requests.Request()
-    claims = id_token.verify_token(token, _google_request, audience=IAP_AUDIENCE, certs_url=IAP_CERTS_URL)
-    if claims.get("iss") != IAP_ISSUER:
-        raise ValueError("issuer inválido")
-    return str(claims.get("email", ""))
-
-
-def current_user(request: Request) -> str:
-    email = ""
-    if IAP_AUDIENCE:
-        token = request.headers.get("x-goog-iap-jwt-assertion", "")
-        if not token:
-            raise HTTPException(401, "Falta la identidad de IAP")
-        try:
-            email = _verify_iap_jwt(token)
-        except Exception as exc:  # noqa: BLE001
-            log("WARNING", "JWT de IAP inválido", error=str(exc)[:200])
-            raise HTTPException(401, "Identidad inválida") from None
-    elif DEV_USER:
-        email = DEV_USER  # solo desarrollo local
-    email = email.strip().lower()
-    if not email:
-        raise HTTPException(401, "No autenticado")
-    if ALLOWED_DOMAIN and not email.endswith("@" + ALLOWED_DOMAIN):
-        log("WARNING", "Acceso rechazado por dominio", user=email)
-        raise HTTPException(403, "Dominio no autorizado")
-    return email
+def check_responsable(email: Optional[str], actual: Optional[str] = None) -> None:
+    """Si hay un directorio configurado, valida que el responsable pertenezca a él."""
+    if not email or email == actual:
+        return
+    known = directory.lookup()
+    if known is not None and email not in known:
+        raise HTTPException(400, "El responsable tiene que ser miembro del directorio del tablero")
 
 
 # ---------------------------------------------------------------------------
@@ -114,18 +86,25 @@ async def security_middleware(request: Request, call_next):
         if request.headers.get("x-requested-with") != CSRF_HEADER_VALUE:
             return JSONResponse({"detail": "Solicitud rechazada"}, status_code=403)
     response = await call_next(request)
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
-    )
+    if "Content-Security-Policy" not in response.headers:
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if AUTH_SETTINGS.public_url.startswith("https://"):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    if request.url.path.startswith("/api/"):
+    if request.url.path.startswith(("/api/", "/auth/")) and "Cache-Control" not in response.headers:
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# La sesión va por fuera del middleware de seguridad: se agrega después, así queda más externa.
+install_auth_handlers(app, auth)
+app.include_router(auth.router)
 
 
 # ---------------------------------------------------------------------------
@@ -138,16 +117,19 @@ MAX_COLUMNS = 12
 Prioridad = Literal["alta", "media", "baja"]
 
 
-def _validate_email(v: Optional[str]) -> Optional[str]:
+def _validate_responsable(v: Optional[str]) -> Optional[str]:
     if v is None:
         return v
     v = v.strip().lower()
     if v == "":
         return v
-    if not EMAIL_RE.match(v):
-        raise ValueError("email inválido")
-    if ALLOWED_DOMAIN and not v.endswith("@" + ALLOWED_DOMAIN):
-        raise ValueError(f"el responsable debe ser @{ALLOWED_DOMAIN}")
+    if CONTROL_CHARS_RE.search(v):
+        raise ValueError("responsable inválido")
+    if ALLOWED_DOMAIN:
+        if not EMAIL_RE.match(v):
+            raise ValueError("email inválido")
+        if not v.endswith("@" + ALLOWED_DOMAIN):
+            raise ValueError(f"el responsable debe ser @{ALLOWED_DOMAIN}")
     return v
 
 
@@ -172,7 +154,7 @@ class TaskCreate(BaseModel):
     @field_validator("responsable")
     @classmethod
     def _resp(cls, v: str) -> str:
-        return _validate_email(v) or ""
+        return _validate_responsable(v) or ""
 
 
 class TaskUpdate(BaseModel):
@@ -198,7 +180,7 @@ class TaskUpdate(BaseModel):
     @field_validator("responsable")
     @classmethod
     def _resp(cls, v: Optional[str]) -> Optional[str]:
-        return _validate_email(v)
+        return _validate_responsable(v)
 
 
 class MovePending(BaseModel):
@@ -209,20 +191,20 @@ class MovePending(BaseModel):
 
 class CommentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    texto: str = Field(min_length=1, max_length=3000)
+    texto: str = Field(default="", max_length=3000)
+    conAdjuntos: bool = False
 
-    @field_validator("texto")
-    @classmethod
-    def _texto(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
+    @model_validator(mode="after")
+    def _validate_comment(self) -> "CommentCreate":
+        self.texto = self.texto.strip()
+        if not self.texto and not self.conAdjuntos:
             raise ValueError("el comentario no puede estar vacío")
-        return v
+        return self
 
 
 PUBLIC_FIELDS = (
     "id", "titulo", "descripcion", "estado", "semana", "responsable", "prioridad", "orden",
-    "comentarios", "creadoPor", "creadoEn", "modificadoPor", "modificadoEn",
+    "comentarios", "adjuntos", "creadoPor", "creadoEn", "modificadoPor", "modificadoEn",
 )
 COMMENT_FIELDS = ("id", "autor", "texto", "creadoEn")
 COLUMN_FIELDS = ("id", "nombre", "color", "final", "orden")
@@ -278,6 +260,27 @@ def check_column(col_id: str) -> None:
 def public(task: dict[str, Any]) -> dict[str, Any]:
     out = {k: task.get(k) for k in PUBLIC_FIELDS}
     out["comentarios"] = out["comentarios"] or 0
+    out["adjuntos"] = out["adjuntos"] or 0
+    return out
+
+
+def public_attachment(att: dict[str, Any]) -> dict[str, Any]:
+    ctype = (att.get("content_type") or "application/octet-stream").split(";", 1)[0].strip().lower()
+    return {
+        "id": att.get("id"),
+        "nombre": att.get("nombre") or "adjunto",
+        "contentType": ctype,
+        "tamano": int(att.get("tamano") or 0),
+        "autor": att.get("autor"),
+        "creadoEn": att.get("creadoEn"),
+        "commentId": att.get("comment_id"),
+        "esImagen": ctype in SAFE_INLINE_TYPES,
+    }
+
+
+def public_comment(comment: dict[str, Any]) -> dict[str, Any]:
+    out = {k: comment.get(k) for k in COMMENT_FIELDS}
+    out["adjuntos"] = [public_attachment(a) for a in (comment.get("adjuntos") or [])]
     return out
 
 
@@ -286,12 +289,53 @@ def check_id(task_id: str) -> None:
         raise HTTPException(400, "id inválido")
 
 
+def _sanitize_filename(raw: Optional[str]) -> str:
+    decoded = unquote(raw or "").strip()
+    decoded = decoded.replace("\\", "/").split("/")[-1]
+    decoded = CONTROL_CHARS_RE.sub("", decoded).strip()
+    if not decoded or decoded in (".", ".."):
+        return "adjunto"
+    return decoded[:200]
+
+
+async def _read_upload(request: Request) -> tuple[str, str, bytes]:
+    filename = _sanitize_filename(request.headers.get("x-filename"))
+    raw_ctype = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if not raw_ctype or raw_ctype == "application/octet-stream":
+        guessed, _ = mimetypes.guess_type(filename)
+        if guessed:
+            raw_ctype = guessed.lower()
+    content_type = raw_ctype or "application/octet-stream"
+
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, f"El archivo supera el tamaño máximo permitido ({int(MAX_UPLOAD_MB)} MB)")
+    if not buf:
+        raise HTTPException(400, "El archivo está vacío")
+    return filename, content_type, bytes(buf)
+
+
+def _content_disposition(disposition: str, filename: str) -> str:
+    ascii_name = re.sub(r'[^\x20-\x7e]|["\\;]', "_", filename) or "adjunto"
+    utf8_name = quote(filename, safe="")
+    return f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
+
+
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
 @app.get("/api/me")
-def me(user: str = Depends(current_user)):
-    return {"email": user, "dominio": ALLOWED_DOMAIN or None}
+def me(request: Request, user: str = Depends(current_user)):
+    return {"email": user, "dominio": ALLOWED_DOMAIN or None, "maxUploadMb": MAX_UPLOAD_MB, **auth.profile(request)}
+
+
+@app.get("/api/people")
+def list_people(user: str = Depends(current_user)):
+    """Personas sugeridas para asignar como responsables."""
+    people = directory.people()
+    return {"disponible": people is not None, "personas": people or []}
 
 
 @app.get("/api/tasks")
@@ -305,6 +349,7 @@ def list_tasks(semana: str, user: str = Depends(current_user)):
 @app.post("/api/tasks", status_code=201)
 def create_task(body: TaskCreate, user: str = Depends(current_user)):
     check_column(body.estado)
+    check_responsable(body.responsable)
     ts = now_iso()
     data = {
         **body.model_dump(),
@@ -325,6 +370,9 @@ def update_task(task_id: str, body: TaskUpdate, user: str = Depends(current_user
         raise HTTPException(400, "Nada para actualizar")
     if changes.get("estado") is not None:
         check_column(changes["estado"])
+    if changes.get("responsable"):
+        current = storage.get(task_id)
+        check_responsable(changes["responsable"], (current or {}).get("responsable"))
     changes.update({"modificadoPor": user, "modificadoEn": now_iso()})
     task = storage.update(task_id, changes)
     if task is None:
@@ -344,13 +392,14 @@ def delete_task(task_id: str, user: str = Depends(current_user)):
     return None
 
 
+# --- Comentarios ------------------------------------------------------------
 @app.get("/api/tasks/{task_id}/comments")
 def list_comments(task_id: str, user: str = Depends(current_user)):
-    """Comentarios de una tarea, del más nuevo al más viejo."""
+    """Comentarios de una tarea, del más nuevo al más viejo (incluye sus adjuntos)."""
     check_id(task_id)
     if storage.get(task_id) is None:
         raise HTTPException(404, "Tarea no encontrada")
-    return [{k: c.get(k) for k in COMMENT_FIELDS} for c in storage.list_comments(task_id)]
+    return [public_comment(c) for c in storage.list_comments(task_id)]
 
 
 @app.post("/api/tasks/{task_id}/comments", status_code=201)
@@ -360,7 +409,7 @@ def add_comment(task_id: str, body: CommentCreate, user: str = Depends(current_u
         raise HTTPException(404, "Tarea no encontrada")
     comment = storage.add_comment(task_id, {"autor": user, "texto": body.texto, "creadoEn": now_iso(), "eliminado": False})
     audit(user, "comment_create", task_id, comment_id=comment["id"])
-    return {k: comment.get(k) for k in COMMENT_FIELDS}
+    return public_comment(comment)
 
 
 @app.delete("/api/tasks/{task_id}/comments/{comment_id}", status_code=204)
@@ -375,6 +424,106 @@ def delete_comment(task_id: str, comment_id: str, user: str = Depends(current_us
         raise HTTPException(403, "Solo el autor puede eliminar su comentario")
     storage.delete_comment(task_id, comment_id, {"eliminadoPor": user, "eliminadoEn": now_iso()})
     audit(user, "comment_delete", task_id, comment_id=comment_id)
+    return None
+
+
+# --- Archivos adjuntos (descripción y comentarios) --------------------------
+@app.get("/api/tasks/{task_id}/attachments")
+def list_task_attachments(task_id: str, user: str = Depends(current_user)):
+    """Adjuntos pertenecientes a la descripción de la tarea."""
+    check_id(task_id)
+    if storage.get(task_id) is None:
+        raise HTTPException(404, "Tarea no encontrada")
+    return [public_attachment(a) for a in storage.list_task_attachments(task_id)]
+
+
+@app.post("/api/tasks/{task_id}/attachments", status_code=201)
+async def upload_task_attachment(task_id: str, request: Request, user: str = Depends(current_user)):
+    check_id(task_id)
+    if storage.get(task_id) is None:
+        raise HTTPException(404, "Tarea no encontrada")
+    filename, content_type, content = await _read_upload(request)
+    att = storage.add_attachment(
+        task_id,
+        {
+            "comment_id": None,
+            "nombre": filename,
+            "content_type": content_type,
+            "autor": user,
+            "creadoEn": now_iso(),
+        },
+        content,
+    )
+    audit(user, "attachment_create", task_id, attachment_id=att["id"], destino="descripcion", tamano=att["tamano"])
+    return public_attachment(att)
+
+
+@app.post("/api/tasks/{task_id}/comments/{comment_id}/attachments", status_code=201)
+async def upload_comment_attachment(task_id: str, comment_id: str, request: Request, user: str = Depends(current_user)):
+    check_id(task_id)
+    check_id(comment_id)
+    if storage.get(task_id) is None:
+        raise HTTPException(404, "Tarea no encontrada")
+    comment = storage.get_comment(task_id, comment_id)
+    if comment is None:
+        raise HTTPException(404, "Comentario no encontrado")
+    if comment.get("autor") != user:
+        raise HTTPException(403, "Solo el autor puede adjuntar archivos a su comentario")
+    filename, content_type, content = await _read_upload(request)
+    att = storage.add_attachment(
+        task_id,
+        {
+            "comment_id": comment_id,
+            "nombre": filename,
+            "content_type": content_type,
+            "autor": user,
+            "creadoEn": now_iso(),
+        },
+        content,
+    )
+    audit(user, "attachment_create", task_id, attachment_id=att["id"], destino="comentario", comment_id=comment_id, tamano=att["tamano"])
+    return public_attachment(att)
+
+
+@app.get("/api/tasks/{task_id}/attachments/{att_id}")
+def get_attachment(task_id: str, att_id: str, download: bool = False, user: str = Depends(current_user)):
+    check_id(task_id)
+    check_id(att_id)
+    if storage.get(task_id) is None:
+        raise HTTPException(404, "Tarea no encontrada")
+    att = storage.get_attachment(task_id, att_id)
+    source = storage.get_attachment_source(task_id, att_id)
+    if att is None or source is None:
+        raise HTTPException(404, "Archivo adjunto no encontrado")
+
+    ctype = (att.get("content_type") or "application/octet-stream").split(";", 1)[0].strip().lower()
+    inline_ok = (ctype in SAFE_INLINE_TYPES) and not download
+    disp = _content_disposition("inline" if inline_ok else "attachment", att.get("nombre") or "adjunto")
+    media_type = ctype if inline_ok else "application/octet-stream"
+    headers = {
+        "Content-Disposition": disp,
+        "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+        "Cache-Control": "private, max-age=3600",
+    }
+    if isinstance(source, Path):
+        return FileResponse(source, media_type=media_type, headers=headers)
+    return Response(content=source, media_type=media_type, headers=headers)
+
+
+@app.delete("/api/tasks/{task_id}/attachments/{att_id}", status_code=204)
+def delete_attachment(task_id: str, att_id: str, user: str = Depends(current_user)):
+    check_id(task_id)
+    check_id(att_id)
+    if storage.get(task_id) is None:
+        raise HTTPException(404, "Tarea no encontrada")
+    att = storage.get_attachment(task_id, att_id)
+    if att is None:
+        raise HTTPException(404, "Archivo adjunto no encontrado")
+    if att.get("comment_id") and att.get("autor") != user:
+        log("WARNING", "Intento de borrar adjunto de comentario ajeno", user=user, task_id=task_id, attachment_id=att_id)
+        raise HTTPException(403, "Solo el autor puede eliminar adjuntos de su comentario")
+    storage.delete_attachment(task_id, att_id, {"eliminadoPor": user, "eliminadoEn": now_iso()})
+    audit(user, "attachment_delete", task_id, attachment_id=att_id)
     return None
 
 

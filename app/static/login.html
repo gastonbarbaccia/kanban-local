@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ingresar — Kanban</title>
+  <link rel="icon" href="/static/shielddev.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/login.js" defer></script>
+</head>
+<body class="login-body">
+  <main class="login-card glass">
+    <div class="login-brand">
+      <img src="/static/favicon.svg" alt="" width="28" height="28">
+      <span>Kanban Semanal</span>
+    </div>
+
+    <div id="setupNotice" class="setup-badge" hidden>
+      <strong>Primer ingreso — Configuración inicial</strong>
+      <p>Todavía no hay credenciales registradas. El usuario y la contraseña que ingreses ahora quedarán guardados como acceso al tablero.</p>
+    </div>
+
+    <h2 id="loginTitle">Iniciar sesión</h2>
+    <p id="loginSubtitle" class="login-subtitle">Ingresá tu usuario y contraseña para continuar.</p>
+
+    <form id="loginForm" class="login-form" novalidate>
+      <label>Usuario
+        <input id="username" name="username" type="text" required maxlength="120" autocomplete="username" placeholder="Ej: admin" autofocus>
+      </label>
+
+      <label>Contraseña
+        <div class="pw-wrap">
+          <input id="password" name="password" type="password" required maxlength="256" autocomplete="current-password" placeholder="••••••••">
+          <button type="button" id="togglePw" class="pw-toggle" aria-label="Mostrar u ocultar contraseña">Mostrar</button>
+        </div>
+      </label>
+
+      <p id="loginError" class="login-error" hidden></p>
+
+      <button type="submit" id="submitBtn" class="btn btn-primary login-submit">Ingresar</button>
+    </form>
+  </main>
+</body>
+</html>

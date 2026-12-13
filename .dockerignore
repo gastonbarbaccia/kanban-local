@@ -7,3 +7,10 @@ __pycache__
 *.md
 deploy.sh
 tests
+terraform
+data
+*.db
+*.db-wal
+*.db-shm
+*.pdf
+*.zip

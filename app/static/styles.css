@@ -68,6 +68,15 @@ button:disabled { cursor: default; opacity: .4; }
   font-size: 12.5px; color: var(--on-dark); padding: 6px 12px; border-radius: 999px;
   background: rgba(255, 255, 255, .12); border: 1px solid var(--glass-border);
 }
+.user-box { display: flex; align-items: center; gap: 8px; }
+.user-box .btn { padding: 6px 12px; font-size: 12.5px; }
+
+/* Páginas de "sin acceso" / error de login */
+.auth-msg {
+  max-width: 480px; margin: 12vh auto; padding: 28px 32px; border-radius: 18px; color: var(--on-dark);
+}
+.auth-msg h2 { margin-top: 0; }
+.auth-msg a.btn { display: inline-block; text-decoration: none; }
 
 .icon-btn {
   width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--glass-border);
@@ -106,9 +115,17 @@ button:disabled { cursor: default; opacity: .4; }
 
 /* Tablero: columnas dinámicas con scroll horizontal si hay muchas */
 .board {
-  flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr);
-  gap: 18px; padding: 14px 24px 28px; align-items: start; overflow-x: auto;
+  --col-w: 300px;          /* ancho de cada columna (app.js lo recalcula según la pantalla) */
+  --add-w: 190px;          /* ancho de "Agregar columna" */
+  flex: 1; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: var(--col-w);
+  justify-content: start; gap: 18px; padding: 14px 24px 22px; align-items: start;
+  overflow-x: auto; scroll-behavior: smooth; scroll-padding: 0 24px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .45) transparent;
 }
+.board::-webkit-scrollbar { height: 10px; }
+.board::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .4); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+.board::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, .6); }
+.board::-webkit-scrollbar-track { background: transparent; }
 .column {
   position: relative; border-radius: var(--radius); padding: 12px 14px 14px; min-height: 64vh;
   display: flex; flex-direction: column; box-shadow: 0 12px 40px rgba(0, 0, 0, .18);
@@ -120,7 +137,7 @@ button:disabled { cursor: default; opacity: .4; }
 .col-head:active { cursor: grabbing; }
 .col-handle { color: var(--on-dark-muted); font-size: 13px; letter-spacing: -2px; user-select: none; }
 .col-name {
-  margin: 0; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--on-dark);
+  padding-left: 3%; margin: 0; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--on-dark);
   display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .col-name::before {
@@ -241,7 +258,7 @@ dialog .btn-ghost:hover { background: #e6e9f1; }
   .topbar { flex-wrap: wrap; gap: 10px; margin: 10px 12px 0; }
   .toolbar, .board { padding-left: 12px; padding-right: 12px; }
   .toolbar { flex-wrap: wrap; }
-  .board { grid-auto-flow: row; grid-template-columns: 1fr !important; }
+  .board { grid-auto-flow: row; grid-template-columns: 1fr !important; overflow-x: visible; }
   .add-column { min-height: 56px; }
   .column { min-height: auto; }
   .row { grid-template-columns: 1fr; }
@@ -306,3 +323,148 @@ dialog label.check-row { flex-direction: row; align-items: flex-start; gap: 8px;
 .check-row small { color: var(--muted); font-weight: 400; }
 .move-row { display: flex; gap: 8px; }
 .move-row .btn { flex: 1; }
+
+/* Que el atributo hidden gane sobre los estilos de los campos del diálogo */
+[hidden] { display: none !important; }
+
+/* Comentario en borrador (tarea nueva todavía sin guardar) */
+.comment-draft .comment-body { opacity: .8; }
+.comment-draft .comment-time { font-style: italic; }
+
+/* ==========================================================================
+   Pantalla de login local / configuración de primer uso
+   ========================================================================== */
+.login-body {
+  justify-content: center; align-items: center; padding: 24px;
+}
+.login-card {
+  width: min(430px, 100%); padding: 30px 32px; border-radius: 20px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .35); color: var(--on-dark);
+}
+.login-brand {
+  display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; margin-bottom: 18px;
+}
+.login-brand img { filter: drop-shadow(0 2px 6px rgba(61, 123, 255, .5)); }
+.login-card h2 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.login-subtitle { margin: 0 0 18px; font-size: 13.5px; color: var(--on-dark-muted); line-height: 1.45; }
+.setup-badge {
+  margin-bottom: 18px; padding: 12px 14px; border-radius: 12px;
+  background: rgba(61, 123, 255, .22); border: 1px solid rgba(122, 162, 255, .48);
+  font-size: 13px; line-height: 1.45;
+}
+.setup-badge strong { display: block; margin-bottom: 4px; color: #fff; font-size: 13.5px; }
+.setup-badge p { margin: 0; color: var(--on-dark); opacity: .92; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-form label {
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--on-dark);
+}
+.login-form input {
+  width: 100%; font: inherit; font-size: 14.5px; font-weight: 400; color: var(--text);
+  padding: 10px 12px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 10px;
+  background: rgba(255, 255, 255, .95); transition: border-color .15s, box-shadow .15s;
+}
+.login-form input:focus {
+  outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px rgba(61, 123, 255, .28);
+}
+.pw-wrap { position: relative; display: flex; align-items: center; }
+.pw-wrap input { padding-right: 74px; }
+.pw-toggle {
+  position: absolute; right: 8px; padding: 4px 8px; border-radius: 7px; border: none;
+  background: #eef1f7; color: var(--muted); font-size: 12px; font-weight: 600;
+}
+.pw-toggle:hover { background: #e1e6f0; color: var(--text); }
+.login-error {
+  margin: 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; font-weight: 500;
+  background: rgba(229, 72, 77, .88); color: #fff;
+}
+.login-submit { width: 100%; margin-top: 4px; padding: 11px 16px; font-size: 14.5px; }
+
+/* ==========================================================================
+   Archivos adjuntos (descripción, comentarios y vista previa de imágenes)
+   ========================================================================== */
+.btn-xs { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
+.desc-block {
+  display: flex; flex-direction: column; gap: 6px; border-radius: 10px;
+  transition: outline-color .15s, background .15s; outline: 2px dashed transparent; outline-offset: 4px;
+}
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.field-head label { margin: 0; }
+.comment-box {
+  border-radius: 10px; transition: outline-color .15s, background .15s;
+  outline: 2px dashed transparent; outline-offset: 3px;
+}
+.file-drop-over {
+  outline-color: var(--primary) !important;
+  background: rgba(61, 123, 255, .06);
+}
+.comment-box-actions { gap: 8px; }
+
+.card-badges { display: inline-flex; align-items: center; gap: 8px; }
+
+.att-list {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px;
+}
+.att-in-comment { margin-top: 8px; }
+.att-staged {
+  padding: 6px 8px; background: #f6f8fc; border: 1px dashed #cfd6e6; border-radius: 10px;
+}
+.att-item {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 6px 8px; border-radius: 10px; background: #f4f6fb; border: 1px solid #dfe4ef;
+  font-size: 12.5px; color: var(--text);
+}
+.att-local { border-style: dashed; background: #f8faff; }
+.att-thumb-btn {
+  padding: 0; border: none; background: none; border-radius: 7px; overflow: hidden;
+  width: 42px; height: 42px; flex: none; display: flex; align-items: center; justify-content: center;
+  border: 1px solid #d6dbe6;
+}
+.att-thumb-btn:hover { border-color: var(--primary); }
+.att-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.att-icon {
+  width: 32px; height: 32px; border-radius: 8px; background: #e8ecf6;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 15px; flex: none;
+}
+.att-info {
+  display: flex; flex-direction: column; min-width: 0; max-width: 220px; gap: 1px;
+}
+.att-name-btn, .att-name-link, .att-name-plain {
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text); text-align: left;
+  background: none; border: none; padding: 0; text-decoration: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.att-name-btn:hover, .att-name-link:hover { color: var(--primary); text-decoration: underline; }
+.att-size { font-size: 11px; color: var(--muted); }
+.att-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
+.att-action-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 24px; padding: 0 5px; border-radius: 6px; border: none;
+  background: transparent; color: var(--muted); font-size: 12px; text-decoration: none;
+}
+.att-action-btn:hover { background: #e5eaf5; color: var(--text); }
+.att-del:hover, .att-del.confirming { background: rgba(229, 72, 77, .12); color: var(--danger); font-weight: 600; }
+
+/* Lightbox de vista previa de imágenes */
+dialog.preview-dialog {
+  width: min(920px, 95vw); max-height: 92vh; background: rgba(16, 24, 43, .96); color: var(--on-dark);
+}
+.preview-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid rgba(255, 255, 255, .14);
+}
+.preview-title {
+  font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.preview-actions { display: flex; gap: 8px; flex: none; }
+.preview-dialog .btn-ghost {
+  background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .25); color: var(--on-dark);
+  text-decoration: none; display: inline-flex; align-items: center;
+}
+.preview-dialog .btn-ghost:hover { background: rgba(255, 255, 255, .22); }
+.preview-stage {
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  max-height: calc(92vh - 62px); overflow: auto;
+}
+.preview-stage img {
+  max-width: 100%; max-height: calc(92vh - 96px); object-fit: contain; border-radius: 8px;
+}

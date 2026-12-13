@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kanban - Banco Macro</title>
-  <link rel="icon" href="/static/macro.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/shielddev.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -23,7 +23,10 @@
       <button id="nextWeek" class="icon-btn" title="Semana siguiente" aria-label="Semana siguiente">▶</button>
       <button id="todayWeek" class="btn btn-ghost">Hoy</button>
     </nav>
-    <div class="user" id="userEmail"></div>
+    <div class="user-box">
+      <div class="user" id="userEmail"></div>
+      <button id="logout" class="btn btn-ghost" type="button" title="Cerrar sesión">Salir</button>
+    </div>
   </header>
 
   <section class="toolbar">
@@ -47,12 +50,21 @@
       <label>Título
         <input name="titulo" required maxlength="200" autocomplete="off">
       </label>
-      <label>Descripción
-        <textarea name="descripcion" rows="5" maxlength="5000"></textarea>
-      </label>
+
+      <div class="desc-block" id="descDropZone">
+        <div class="field-head">
+          <label for="descInput">Descripción</label>
+          <button type="button" id="attachDescBtn" class="btn btn-ghost btn-xs" title="Adjuntar archivos a la descripción">📎 Adjuntar archivo</button>
+          <input type="file" id="descFileInput" multiple hidden>
+        </div>
+        <textarea id="descInput" name="descripcion" rows="5" maxlength="5000" placeholder="Escribí una descripción o arrastrá / pegá (Ctrl+V) archivos aquí…"></textarea>
+        <div id="descAttachments" class="att-list" hidden></div>
+      </div>
+
       <div class="row">
         <label>Responsable
-          <input name="responsable" type="email" list="peopleList" maxlength="254" placeholder="nombre@dominio" autocomplete="off">
+          <select id="responsableSelect" hidden></select>
+          <input name="responsable" type="text" list="peopleList" maxlength="254" placeholder="usuario o nombre" autocomplete="off">
           <datalist id="peopleList"></datalist>
         </label>
         <label>Prioridad
@@ -73,17 +85,20 @@
         <h4>Comentarios <span class="count-dark" id="commentsCount">0</span></h4>
         <div class="comment-new">
           <span class="avatar" id="myAvatar">?</span>
-          <div class="comment-box">
-            <textarea id="commentText" rows="2" maxlength="3000" placeholder="Agregar un comentario…  (Ctrl+Enter para enviar)"></textarea>
+          <div class="comment-box" id="commentDropZone">
+            <textarea id="commentText" rows="2" maxlength="3000" placeholder="Agregar un comentario o pegar / arrastrar archivos… (Ctrl+Enter para enviar)"></textarea>
+            <div id="commentStagedFiles" class="att-list att-staged" hidden></div>
             <div class="comment-box-actions">
+              <button type="button" id="attachCommentBtn" class="btn btn-ghost btn-xs" title="Adjuntar archivos al comentario">📎 Adjuntar</button>
+              <input type="file" id="commentFileInput" multiple hidden>
               <span class="hint-small" id="commentChars"></span>
+              <span class="spacer"></span>
               <button type="button" id="sendComment" class="btn btn-primary btn-sm" disabled>Comentar</button>
             </div>
           </div>
         </div>
         <ol class="comment-list" id="commentList" aria-live="polite"></ol>
       </section>
-      <p class="meta" id="commentsDisabled" hidden>Guardá la tarea para poder agregar comentarios.</p>
 
       <p class="error" id="formError" hidden></p>
       <div class="actions">
@@ -94,6 +109,7 @@
       </div>
     </form>
   </dialog>
+
   <dialog id="columnDialog" class="dialog-sm">
     <form id="columnForm" method="dialog" novalidate>
       <h3 id="columnDialogTitle">Nueva columna</h3>
@@ -120,6 +136,19 @@
         <button type="submit" class="btn btn-primary">Guardar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="previewDialog" class="preview-dialog">
+    <div class="preview-bar">
+      <span id="previewName" class="preview-title"></span>
+      <div class="preview-actions">
+        <a id="previewDownload" class="btn btn-ghost btn-sm" download>Descargar</a>
+        <button type="button" id="closePreview" class="btn btn-primary btn-sm">Cerrar</button>
+      </div>
+    </div>
+    <div class="preview-stage">
+      <img id="previewImg" alt="">
+    </div>
   </dialog>
 </body>
 </html>

@@ -1,0 +1,17 @@
+services:
+  kanban:
+    build: .
+    image: kanban-local:latest
+    container_name: kanban-local
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - PORT=8080
+      - SQLITE_PATH=/data/kanban.db
+      - SESSION_HOURS=${SESSION_HOURS:-8}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - ALLOWED_DOMAIN=${ALLOWED_DOMAIN:-}
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-25}
+    restart: unless-stopped
